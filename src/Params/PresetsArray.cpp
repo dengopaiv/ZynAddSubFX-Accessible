@@ -47,9 +47,9 @@ void PresetsArray::copy(PresetsStore &ps, int nelement, const char *name)
     strcpy(type, this->type);
     if(nelement != -1)
         strcat(type, "n");
-    if(name == NULL)
-        if(strstr(type, "Plfo") != NULL)
-            strcpy(type, "Plfo");
+    //"Plfo" in a file too, as Presets::copy
+    if(strstr(type, "Plfo") != NULL)
+        strcpy(type, "Plfo");
 
     xml.beginbranch(type);
     if(nelement == -1)

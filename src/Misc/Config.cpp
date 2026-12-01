@@ -287,6 +287,12 @@ void Config::init()
         cfg.presetsDirList[4] = "/usr/local/share/zynaddsubfx/presets";
 #endif
     }
+#ifdef WIN32
+    //presets are saved into the first folder: on Windows the user's own,
+    //not "./", which is wherever the program happened to be started
+    if(cfg.presetsDirList[0].empty() || cfg.presetsDirList[0] == "./")
+        cfg.presetsDirList[0] = os_presets_dir();
+#endif
     cfg.LinuxALSAaudioDev = "default";
     cfg.nameTag = "";
 }

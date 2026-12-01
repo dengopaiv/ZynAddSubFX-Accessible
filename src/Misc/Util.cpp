@@ -271,6 +271,18 @@ std::string os_autosave_dir()
 #endif
 }
 
+std::string os_presets_dir()
+{
+#ifdef WIN32
+    const std::string dir = windows_app_dir("APPDATA") + "/presets";
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    return dir + "/";
+#else
+    return "./";
+#endif
+}
+
 std::string os_config_file()
 {
 #ifdef WIN32

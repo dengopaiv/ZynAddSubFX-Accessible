@@ -42,9 +42,10 @@ void Presets::copy(PresetsStore &ps, const char *name)
     char type[MAX_PRESETTYPE_SIZE];
     strcpy(type, this->type);
     //strcat(type, "n");
-    if(name == NULL)
-        if(strstr(type, "Plfo") != NULL)
-            strcpy(type, "Plfo");
+    //every LFO is stored as "Plfo", in a file too: pasting looks for that
+    //name, so a preset file of an LFO could not be loaded otherwise
+    if(strstr(type, "Plfo") != NULL)
+        strcpy(type, "Plfo");
 
     xml.beginbranch(type);
     add2XML(xml);

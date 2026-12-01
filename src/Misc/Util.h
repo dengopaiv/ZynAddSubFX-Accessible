@@ -84,6 +84,10 @@ std::string os_home_dir();
 //! $HOME/.local on POSIX, %LOCALAPPDATA%/ZynAddSubFX on Windows
 std::string os_autosave_dir();
 
+//! directory for presets saved by the user, with a trailing separator;
+//! created if needed. %APPDATA%/ZynAddSubFX/presets/ on Windows, else "./"
+std::string os_presets_dir();
+
 //! path of the configuration file.
 //! $HOME/.zynaddsubfxXML.cfg on POSIX,
 //! %APPDATA%/ZynAddSubFX/zynaddsubfxXML.cfg on Windows (directory created)
