@@ -351,6 +351,58 @@ const char *trimLeadingWhite(const char *c)
     return c;
 }
 
+//Whether every byte sequence of s is well-formed UTF-8
+static bool isValidUtf8(const string &s)
+{
+    const unsigned char *p = (const unsigned char *)s.data();
+    const unsigned char *e = p + s.size();
+    while(p < e) {
+        int n;
+        if(*p < 0x80)                n = 0;
+        else if((*p & 0xE0) == 0xC0) n = 1;
+        else if((*p & 0xF0) == 0xE0) n = 2;
+        else if((*p & 0xF8) == 0xF0) n = 3;
+        else                         return false;
+        if(n == 1 && *p < 0xC2) //overlong
+            return false;
+        if(e - p <= n) //cut off
+            return false;
+        for(int i = 1; i <= n; ++i)
+            if((p[i] & 0xC0) != 0x80)
+                return false;
+        p += n + 1;
+    }
+    return true;
+}
+
+//Some older files say they are UTF-8 but were written in Latin-1 or
+//Windows-1252 (an author's name with an accent), which the XML parser
+//rejects. Their bytes above 127 are read as Windows-1252.
+static string cp1252ToUtf8(const string &s)
+{
+    static const unsigned short high[32] = {
+        0x20AC, 0x81, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
+        0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x8D, 0x017D, 0x8F,
+        0x90, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+        0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x9D, 0x017E, 0x0178};
+    string out;
+    out.reserve(s.size() + s.size() / 8);
+    for(unsigned char c : s) {
+        unsigned cp = c >= 0x80 && c < 0xA0 ? high[c - 0x80] : c;
+        if(cp < 0x80)
+            out += (char)cp;
+        else if(cp < 0x800) {
+            out += (char)(0xC0 | (cp >> 6));
+            out += (char)(0x80 | (cp & 0x3F));
+        } else {
+            out += (char)(0xE0 | (cp >> 12));
+            out += (char)(0x80 | ((cp >> 6) & 0x3F));
+            out += (char)(0x80 | (cp & 0x3F));
+        }
+    }
+    return out;
+}
+
 /* LOAD XML members */
 
 int XMLwrapper::loadXMLfile(const string &filename)
@@ -421,6 +473,8 @@ char *XMLwrapper::doloadfile(const string &filename) const
 
         //Place data in output format
         string tmp = strBuf.str();
+        if(!isValidUtf8(tmp))
+            tmp = cp1252ToUtf8(tmp);
         xmldata = new char[tmp.size() + 1];
         strncpy(xmldata, tmp.c_str(), tmp.size() + 1);
     }
