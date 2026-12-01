@@ -17,10 +17,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def version():
+    """The accessible edition's own version, from CMakeLists.txt"""
     text = open(os.path.join(ROOT, 'CMakeLists.txt'), encoding='utf-8').read()
-    parts = [re.search(r'set\(VERSION_%s "(\d+)"\)' % k, text).group(1)
-             for k in ('MAJOR', 'MINOR', 'REVISION')]
-    return '.'.join(parts)
+    return re.search(r'set\(ACCESSIBLE_VERSION "([^"]+)"\)', text).group(1)
 
 
 def vc_runtime():
@@ -60,6 +59,7 @@ def main():
         banks = os.path.join(ROOT, 'instruments', 'banks')
     shutil.copytree(banks, os.path.join(stage, 'banks'))
     for doc, target in (('doc/accessible/MANUAL.txt', 'MANUAL.txt'),
+                        ('doc/accessible/RELEASE-NOTES.txt', 'RELEASE-NOTES.txt'),
                         ('COPYING', 'COPYING.txt'),
                         ('AUTHORS.txt', 'AUTHORS.txt')):
         shutil.copy2(os.path.join(ROOT, doc), os.path.join(stage, target))

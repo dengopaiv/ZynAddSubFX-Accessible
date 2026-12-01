@@ -454,6 +454,8 @@ if(Win32Gui)
         UI/Win32/Overlay.cpp
         UI/Win32/Access.cpp
         UI/NSM.C UI/NSM/Client.C)
+    target_compile_definitions(zynaddsubfx_win32_ui PRIVATE
+        ZYN_ACCESSIBLE_VERSION="${ACCESSIBLE_VERSION}")
     target_link_libraries(zynaddsubfx_win32_ui comctl32 comdlg32 oleacc
         uiautomationcore ole32 oleaut32 shell32)
     set(UI_BRIDGE zynaddsubfx_win32_ui)

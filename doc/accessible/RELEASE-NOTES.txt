@@ -1,0 +1,59 @@
+ZynAddSubFX Accessible Edition: release notes
+=============================================
+
+1.0.0 (December 2026)
+---------------------
+
+The first release. ZynAddSubFX for Windows with an interface that NVDA,
+JAWS and Narrator read without add-ons, and that works fully from the
+keyboard. The synthesizer is upstream ZynAddSubFX 3.0.7 (the development
+version after 3.0.6); its graphical interfaces are removed.
+
+The interface:
+
+- A tree of the whole synthesizer (master, parts, kit items, engines,
+  voices, envelopes, LFOs, filters, oscillators, effects, tuning,
+  controllers, settings) and, for the chosen group, a pane of standard
+  controls: sliders, lists, check boxes, buttons and text boxes.
+- Values are spoken in the synthesizer's own terms: decibels, hertz,
+  milliseconds, cents, octaves, degrees, note names, panning, velocity
+  curves, named special values. Every 0 to 127 setting reads by the
+  formula the synthesizer uses for it, or as a percentage where it has no
+  unit.
+- Large groups are divided into sections. Alt+Left and Alt+Right move to the
+  same group of the previous or next voice, part or effect; Ctrl+F finds a
+  setting by name; each group remembers the control last used in it.
+- Editors for what upstream shows as pictures: harmonics, envelope points,
+  resonance, tuning and key mapping.
+- Free-mode envelopes: points can be added and deleted.
+- Copy and paste of components (envelopes, LFOs, filters, vowels,
+  oscillators, resonance, effects, AddSynth voices, whole engines), and
+  named presets of them (Ctrl+Shift+C, Ctrl+Shift+V, Ctrl+Shift+P).
+- MIDI learn: Ctrl+L on a setting, then move a knob; a list of the links;
+  the links are saved with the session.
+- An instrument bank browser that plays the chosen instrument with Space;
+  playing from the computer keyboard (Ctrl+K); a held note while editing
+  (F5); recording to a WAV file (Ctrl+R).
+- Windows audio (WASAPI, any output device) and MIDI (any or every input).
+- Automatic saving every minute, and restoring after a crash.
+- A full manual (MANUAL.txt) and the list of keys on F1.
+
+Fixes to the synthesizer, in this edition:
+
+- Builds with Visual Studio (MSVC) and vcpkg.
+- WAV files written on Windows are correct.
+- An oscillator filter no longer produces silence (NaN) with Visual
+  Studio's fast floating point.
+- Instruments whose text claims to be UTF-8 but is written in Windows-1252
+  (an author's name with an accent) load.
+- Presets of LFOs saved to files can be loaded again.
+- Presets are saved in %APPDATA%\ZynAddSubFX\presets, not in whatever
+  folder the program was started from.
+
+Not in this release: a plugin version (VST, LV2), and versions for macOS
+and Linux. The program runs alongside a DAW and is played by MIDI, for
+example through a virtual MIDI cable such as loopMIDI.
+
+Known limits: the program has been checked with automated UI Automation
+tests and by hand with screen readers. Please report what does not work
+for you.

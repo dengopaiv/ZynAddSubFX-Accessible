@@ -4,6 +4,8 @@ project(zynaddsubfx)
 set(VERSION_MAJOR "3")
 set(VERSION_MINOR "0")
 set(VERSION_REVISION "7")
+#The accessible edition's own version (the synthesizer's is above)
+set(ACCESSIBLE_VERSION "1.0.0")
 cmake_policy(SET CMP0072 NEW)
 
 #Set data directory, if any
