@@ -2257,15 +2257,16 @@ In the play window
 == 31. Building from source, and the test tools
 -----------------------------------------------
 
-The source is the accessible branch of github.com/dengopaiv/zynaddsubfx.
+The source is the master branch of
+github.com/dengopaiv/ZynAddSubFX-Accessible.
 
 You need Visual Studio 2022 or newer with the C++ desktop workload, CMake
 3.24 or newer, Git, and vcpkg (the environment variable VCPKG_ROOT set to
 its folder). The dependencies (zlib, fftw3, mxml, liblo, PortAudio, getopt)
 are listed in vcpkg.json and installed by vcpkg during the build.
 
-  git clone --recurse-submodules -b accessible https://github.com/dengopaiv/zynaddsubfx
-  cd zynaddsubfx
+  git clone --recurse-submodules https://github.com/dengopaiv/ZynAddSubFX-Accessible
+  cd ZynAddSubFX-Accessible
   cmake -S . -B build -A x64 -DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%\scripts\buildsystems\vcpkg.cmake
   cmake --build build --config Release
   cd build

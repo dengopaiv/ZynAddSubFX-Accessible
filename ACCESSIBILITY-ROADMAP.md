@@ -7,6 +7,11 @@ standard Windows controls.
 
 ## 0. Status (25 November 2026, evening)
 
+Since 1 December 2026 the repository is named
+`dengopaiv/ZynAddSubFX-Accessible`, and its `master` holds the edition
+(`accessible` was merged into it, and `master` is the default branch
+again). Upstream is followed by merging its `master` into ours.
+
 Phases 1 to 9 are done on the branch `accessible` of
 `dengopaiv/zynaddsubfx`, which is now that fork's default branch. It starts
 from upstream `master` at `c379439e`, the latest version, and the fork's
