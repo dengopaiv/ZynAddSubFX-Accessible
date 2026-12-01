@@ -26,6 +26,10 @@
 #include "../../Nio/Nio.h"
 #include "zyn-version.h"
 
+#ifndef ZYN_ACCESSIBLE_VERSION //set by the build (CMakeLists.txt)
+#define ZYN_ACCESSIBLE_VERSION "development"
+#endif
+
 #include "Access.h"
 #include "PortModel.h"
 #include "resource.h"
@@ -118,6 +122,13 @@ std::string  gEngineSwitch;   //e.g. "/part0/kit0/Ppadenabled", or ""
 std::wstring gEngineName;     //"PADsynth"
 bool         gEngineOff = false;
 
+//An envelope's pane: its number of points ("Penvpoints"), which the point
+//choosers are limited to
+std::string  gEnvPointsPath;   //"" when the pane is not an envelope
+int          gEnvPoints = 0;   //0 while not known
+std::wstring gEnvSay;          //said when the number arrives after an edit
+int          gEnvSelect = -1;  //the point to choose then
+
 std::wstring engineOffNote()
 {
     return gEngineName + L" is off in this kit item, so its settings show "
@@ -209,6 +220,8 @@ enum {
     IDM_NEXT_GROUP, IDM_FIND, IDM_NEXT_SECTION, IDM_PREV_SECTION,
     IDM_OPEN_SCL, IDM_OPEN_KBM, IDM_OPEN_XSZ, IDM_SAVE_XSZ,
     IDM_HOLD_NOTE, IDM_HOLD_NOTE_SETTINGS, IDM_RECORD,
+    IDM_COPY_GROUP, IDM_PASTE_GROUP, IDM_PRESETS, IDM_MIDI_LEARN,
+    IDM_MIDI_FORGET, IDM_MIDI_LINKS,
 };
 
 int px(int v) { return MulDiv(v, (int)gDpi, 96); }
@@ -390,8 +403,14 @@ void sendText(Ctl &c)
     send(c.p.path.c_str(), "s", t.c_str());
 }
 
+void pointAction(Ctl &a);
+
 void runAction(Ctl &c)
 {
+    if(!c.p.indexFrom.empty()) { //an envelope point
+        pointAction(c);
+        return;
+    }
     if(c.p.actionArg >= 0)
         send(c.p.path.c_str(), "i", c.p.actionArg);
     else
@@ -656,6 +675,17 @@ void buildPane(const Node &n, const std::wstring &title)
     for(auto &c : gCtls)
         if(c->kind != K_BUTTON && c->kind != K_INDEX && c->kind != K_HEADING)
             request(c->p.path);
+
+    //an envelope: how many points it has
+    gEnvPointsPath.clear();
+    gEnvPoints = 0;
+    gEnvSay.clear();
+    gEnvSelect = -1;
+    for(auto &c : gCtls)
+        if(c->kind == K_INDEX && c->p.name == "Penvval#")
+            gEnvPointsPath = n.path + "Penvpoints";
+    if(!gEnvPointsPath.empty())
+        request(gEnvPointsPath);
 
     if(!focusPath.empty())
         if(Ctl *c = findCtl(focusPath))
@@ -1464,6 +1494,745 @@ INT_PTR CALLBACK holdNoteProc(HWND dlg, UINT msg, WPARAM wp, LPARAM)
     return FALSE;
 }
 
+// ------------------------------------------------------ the pane again
+
+//! Ask for every value of the pane again
+void requestPane()
+{
+    for(auto &c : gCtls)
+        if(c->kind != K_BUTTON && c->kind != K_INDEX && c->kind != K_HEADING)
+            request(c->p.path);
+}
+
+//! The control of the pane that has the focus, or null
+Ctl *focusedCtl()
+{
+    HWND f = GetFocus();
+    if(f && !gByHwnd.count(f) && GetParent(f))
+        f = GetParent(f); //the edit part of a combo box
+    auto it = gByHwnd.find(f);
+    return it == gByHwnd.end() ? nullptr : it->second;
+}
+
+//! A tree item's own text
+std::wstring itemText(HTREEITEM item)
+{
+    wchar_t buf[256] = L"";
+    TVITEMW it = {};
+    it.mask       = TVIF_TEXT;
+    it.hItem      = item;
+    it.pszText    = buf;
+    it.cchTextMax = 256;
+    SendMessageW(gTree, TVM_GETITEMW, 0, (LPARAM)&it);
+    return buf;
+}
+
+// ------------------------------------------- free envelope points
+
+bool isPointChooser(const Ctl &c)
+{
+    return c.kind == K_INDEX && (c.p.name == "Penvval#" || c.p.name == "envdt#");
+}
+
+//! Both point choosers (value and time) on point @p i
+void choosePoint(int i)
+{
+    for(auto &c : gCtls)
+        if(isPointChooser(*c) && (int)c->value != i) {
+            SendMessageW(c->ctl, TBM_SETPOS, TRUE, i);
+            chooseElement(*c, i);
+            if(GetFocus() == c->ctl)
+                access::valueChanged(c->ctl);
+        }
+}
+
+//! The number of points arrived: the choosers go only that far
+void envelopePoints(int n)
+{
+    gEnvPoints = n;
+    const int last = n > 0 ? n - 1 : 0;
+    int at = gEnvSelect;
+    for(auto &c : gCtls)
+        if(isPointChooser(*c)) {
+            c->p.max = last;
+            SendMessageW(c->ctl, TBM_SETRANGEMAX, TRUE, last);
+            if(at < 0 && (int)c->value > last)
+                at = last;
+        }
+    if(at >= 0)
+        choosePoint(at > last ? last : at);
+    gEnvSelect = -1;
+    if(!gEnvSay.empty()) {
+        say(gEnvSay + L" The envelope has " + std::to_wstring(n) + L" points.");
+        gEnvSay.clear();
+    }
+}
+
+//! "Add a point", "Delete the chosen point"
+void pointAction(Ctl &a)
+{
+    int at = 0;
+    for(auto &c : gCtls)
+        if(c->kind == K_INDEX && c->p.name == a.p.indexFrom + "#")
+            at = (int)c->value;
+    const bool add = a.p.name == "addPoint";
+    const std::wstring point = L"point " + std::to_wstring(at + 1);
+    if(gEnvPoints > 0) {
+        if(add && gEnvPoints >= 40) {
+            say(L"An envelope has at most 40 points");
+            return;
+        }
+        if(!add && gEnvPoints <= 3) {
+            say(L"An envelope needs at least 3 points, so none can be deleted");
+            return;
+        }
+        if(!add && (at == 0 || at >= gEnvPoints - 1)) {
+            say(L"The first and the last point cannot be deleted. Choose "
+                L"another with the point number");
+            return;
+        }
+        if(add && at >= gEnvPoints) {
+            say(L"Choose a point of the envelope first: it has " +
+                std::to_wstring(gEnvPoints) + L" points");
+            return;
+        }
+    }
+    //the points are used in free mode only
+    send((gPaneNode.path + "Pfreemode").c_str(), "T");
+    send(a.p.path.c_str(), "i", at);
+    gEnvSay = add ? L"Added point " + std::to_wstring(at + 2) +
+                    L", a copy of " + point + L"."
+                  : L"Deleted " + point + L".";
+    gEnvSelect = add ? at + 1 : at;
+    requestPane();
+    if(!gEnvPointsPath.empty())
+        request(gEnvPointsPath);
+}
+
+// ------------------------------------------------- copy and paste
+
+//! What copy and paste work on: the component the current group is, or is
+//! inside of
+struct CopyTarget {
+    std::string  url;        //"/part0/kit0/adpars/GlobalPar/AmpEnvelope/"
+    int          field = -1; //an element: a voice of AddSynth, a vowel
+    std::wstring name;       //"Amplitude envelope"
+};
+
+bool copyTarget(CopyTarget &t)
+{
+    static const char *classes[] = {"EnvelopeParams", "LFOParams",
+        "FilterParams", "ADnoteParameters", "PADnoteParameters",
+        "SUBnoteParameters", "OscilGen", "Resonance", "EffectMgr"};
+    std::string path = gPaneNode.path;
+    while(path.size() > 1) {
+        std::string p = path;
+        p.pop_back();
+        const size_t s = p.rfind('/');
+        const std::string seg = p.substr(s + 1), parent = p.substr(0, s + 1);
+        size_t d = seg.size();
+        while(d > 0 && isdigit((unsigned char)seg[d - 1]))
+            --d;
+        const std::string base = seg.substr(0, d);
+        bool found = false;
+        if((base == "VoicePar" || base == "Pvowels") && d < seg.size()) {
+            t.url   = parent; //the array's owner, with the element's number
+            t.field = atoi(seg.c_str() + d);
+            found   = true;
+        } else {
+            const std::string cls = groupClass(path);
+            for(const char *c : classes)
+                if(cls == c)
+                    found = true;
+            t.url   = path;
+            t.field = -1;
+        }
+        if(found) {
+            auto it = gItemByPath.find(path);
+            t.name = it != gItemByPath.end() ? itemText(it->second)
+                                             : widen(seg);
+            return true;
+        }
+        path = parent;
+    }
+    return false;
+}
+
+//! The type the engine stores a component's settings under, as the
+//! clipboard and preset files name it
+std::string presetType(const std::string &engineType, bool element)
+{
+    std::string t = engineType;
+    if(t.find("Plfo") != std::string::npos)
+        t = "Plfo";
+    return element ? t + "n" : t;
+}
+
+std::wstring presetTypeName(const std::string &t)
+{
+    static const std::map<std::string, std::wstring> names = {
+        {"Penvamplitude", L"an amplitude envelope"},
+        {"Penvfrequency", L"a frequency envelope"},
+        {"Penvfilter",    L"a filter envelope"},
+        {"Penvbandwidth", L"a bandwidth envelope"},
+        {"Plfo",          L"an LFO"},
+        {"Pfilter",       L"a filter"},
+        {"Pfiltern",      L"a vowel"},
+        {"Padsynth",      L"all of AddSynth"},
+        {"Padsynthn",     L"an AddSynth voice"},
+        {"Ppadsynth",     L"all of PADsynth"},
+        {"Psubsynth",     L"all of SubSynth"},
+        {"Poscilgen",     L"an oscillator"},
+        {"Presonance",    L"a resonance"},
+        {"Peffect",       L"an effect"},
+    };
+    auto it = names.find(t);
+    return it != names.end() ? it->second : widen(t);
+}
+
+const wchar_t *kNothingToCopy =
+    L"There is nothing here to copy or paste. That works on envelopes, LFOs, "
+    L"filters, vowels, oscillators, resonance, effects, AddSynth voices and "
+    L"whole engines: choose one of them, or a group inside one, in the tree";
+
+bool copyableHere(CopyTarget &t)
+{
+    if(!copyTarget(t)) {
+        say(kNothingToCopy);
+        return false;
+    }
+    if(gEngineOff) { //an engine that is off has no settings to copy
+        say(engineOffNote());
+        return false;
+    }
+    return true;
+}
+
+void copyGroup()
+{
+    CopyTarget t;
+    if(!copyableHere(t))
+        return;
+    if(t.field >= 0)
+        send("/presets/copy", "si", t.url.c_str(), t.field);
+    else
+        send("/presets/copy", "s", t.url.c_str());
+    say(L"Copied " + t.name);
+}
+
+//Paste, and the presets dialog, need two answers first: what the clipboard
+//holds and what the target takes
+enum { JOB_NONE, JOB_PASTE, JOB_PRESETS };
+struct PresetJob {
+    int         op = JOB_NONE;
+    CopyTarget  t;
+    std::string type, clip;
+    bool        haveType = false, haveClip = false;
+};
+PresetJob gJob;
+constexpr UINT_PTR kJobTimer  = 0x5A4;
+constexpr UINT     WM_PRESETS = WM_APP + 1;
+
+void startJob(int op)
+{
+    CopyTarget t;
+    if(!copyableHere(t))
+        return;
+    gJob    = PresetJob();
+    gJob.op = op;
+    gJob.t  = t;
+    request("/presets/clipboard-type");
+    request(t.url + "preset-type");
+    SetTimer(gMain, kJobTimer, 2000, nullptr);
+}
+
+void finishJob()
+{
+    KillTimer(gMain, kJobTimer);
+    const int op = gJob.op;
+    gJob.op = JOB_NONE;
+    gJob.type = presetType(gJob.type, gJob.t.field >= 0);
+    if(op == JOB_PRESETS) {
+        PostMessageW(gMain, WM_PRESETS, 0, 0);
+        return;
+    }
+    if(gJob.clip.empty()) {
+        say(L"Nothing has been copied yet");
+        return;
+    }
+    if(gJob.clip != gJob.type) {
+        say(L"The copied settings are " + presetTypeName(gJob.clip) +
+            L", so they cannot be pasted into " + gJob.t.name + L", which is " +
+            presetTypeName(gJob.type));
+        return;
+    }
+    const CopyTarget &t = gJob.t;
+    if(t.field >= 0)
+        send("/presets/paste", "si", t.url.c_str(), t.field);
+    else
+        send("/presets/paste", "s", t.url.c_str());
+    say(L"Pasted into " + t.name);
+}
+
+//! The answers startJob asked for; true when the message was one of them
+bool presetReply(const char *msg, const char *args)
+{
+    if(gJob.op == JOB_NONE || args[0] != 's')
+        return false;
+    const size_t len = strlen(msg);
+    const std::string typePort = gJob.t.url + "preset-type";
+    if(len >= 14 && !strcmp(msg + len - 14, "clipboard-type")) {
+        gJob.clip     = rtosc_argument(msg, 0).s;
+        gJob.haveClip = true;
+    } else if(typePort == msg) {
+        gJob.type     = rtosc_argument(msg, 0).s;
+        gJob.haveType = true;
+    } else
+        return false;
+    if(gJob.haveClip && gJob.haveType)
+        finishJob();
+    return true;
+}
+
+//Saved presets: files in the presets folder, named "name.type.xpz"
+struct PresetFile { std::string file, name, type; };
+std::vector<PresetFile> gPresetFiles;
+std::vector<int>        gPresetShown;
+
+//! /presets/scan-for-presets answers at once: a count, then every file
+void presetScanReply(const char *msg, const char *args)
+{
+    if(!strcmp(args, "i"))
+        gPresetFiles.clear();
+    else if(!strcmp(args, "isss"))
+        gPresetFiles.push_back({rtosc_argument(msg, 1).s,
+                                rtosc_argument(msg, 2).s,
+                                rtosc_argument(msg, 3).s});
+}
+
+void fillPresets(HWND dlg)
+{
+    send("/presets/scan-for-presets", "");
+    HWND l = GetDlgItem(dlg, IDC_PRESET_LIST);
+    SendMessageW(l, LB_RESETCONTENT, 0, 0);
+    gPresetShown.clear();
+    //a file's type is the engine's without its first letter ("Plfo": lfo)
+    const std::string want = gJob.type.size() > 1 ? gJob.type.substr(1) : "";
+    for(size_t i = 0; i < gPresetFiles.size(); ++i)
+        if(gPresetFiles[i].type == want) {
+            gPresetShown.push_back((int)i);
+            SendMessageW(l, LB_ADDSTRING, 0,
+                         (LPARAM)widen(gPresetFiles[i].name).c_str());
+        }
+    if(gPresetShown.empty())
+        SendMessageW(l, LB_ADDSTRING, 0,
+                     (LPARAM)L"(none saved yet: type a name and save one)");
+    SendMessageW(l, LB_SETCURSEL, 0, 0);
+}
+
+int chosenPreset(HWND dlg)
+{
+    int sel = (int)SendDlgItemMessageW(dlg, IDC_PRESET_LIST, LB_GETCURSEL, 0, 0);
+    return sel >= 0 && sel < (int)gPresetShown.size() ? gPresetShown[sel] : -1;
+}
+
+INT_PTR CALLBACK presetsProc(HWND dlg, UINT msg, WPARAM wp, LPARAM)
+{
+    const CopyTarget &t = gJob.t;
+    switch(msg) {
+        case WM_INITDIALOG:
+            SetWindowTextW(dlg, (L"Presets: " + t.name).c_str());
+            SetDlgItemTextW(dlg, IDC_PRESET_LABEL,
+                            (L"&Saved presets of " + presetTypeName(gJob.type) +
+                             L":").c_str());
+            fillPresets(dlg);
+            SetFocus(GetDlgItem(dlg, IDC_PRESET_LIST));
+            return FALSE;
+        case WM_COMMAND:
+            switch(LOWORD(wp)) {
+                case IDC_PRESET_LIST:
+                    if(HIWORD(wp) != LBN_DBLCLK)
+                        return TRUE;
+                    [[fallthrough]];
+                case IDOK:
+                case IDC_PRESET_LOAD: {
+                    //Enter in the name box saves
+                    if(GetFocus() == GetDlgItem(dlg, IDC_PRESET_NAME) &&
+                       GetWindowTextLengthW(GetFocus()) > 0) {
+                        SendMessageW(dlg, WM_COMMAND, IDC_PRESET_SAVE, 0);
+                        return TRUE;
+                    }
+                    const int i = chosenPreset(dlg);
+                    if(i < 0) {
+                        MessageBoxW(dlg, L"There is no saved preset to load.",
+                                    L"Presets", MB_OK | MB_ICONINFORMATION);
+                        return TRUE;
+                    }
+                    const std::string &f = gPresetFiles[i].file;
+                    if(t.field >= 0)
+                        send("/presets/paste", "ssi", t.url.c_str(), f.c_str(),
+                             t.field);
+                    else
+                        send("/presets/paste", "ss", t.url.c_str(), f.c_str());
+                    say(L"Loaded the preset " + widen(gPresetFiles[i].name) +
+                        L" into " + t.name);
+                    EndDialog(dlg, IDOK);
+                    return TRUE;
+                }
+                case IDC_PRESET_SAVE: {
+                    wchar_t buf[128] = L"";
+                    GetDlgItemTextW(dlg, IDC_PRESET_NAME, buf, 128);
+                    const std::string name = narrow(buf);
+                    if(name.find_first_not_of(' ') == std::string::npos) {
+                        MessageBoxW(dlg, L"Type a name for the preset first.",
+                                    L"Presets", MB_OK | MB_ICONINFORMATION);
+                        SetFocus(GetDlgItem(dlg, IDC_PRESET_NAME));
+                        return TRUE;
+                    }
+                    if(t.field >= 0)
+                        send("/presets/copy", "ssi", t.url.c_str(), name.c_str(),
+                             t.field);
+                    else
+                        send("/presets/copy", "ss", t.url.c_str(), name.c_str());
+                    fillPresets(dlg);
+                    SetDlgItemTextW(dlg, IDC_PRESET_NAME, L"");
+                    say(L"Saved " + t.name + L" as the preset " + buf);
+                    SetFocus(GetDlgItem(dlg, IDC_PRESET_LIST));
+                    return TRUE;
+                }
+                case IDC_PRESET_DELETE: {
+                    const int i = chosenPreset(dlg);
+                    if(i < 0)
+                        return TRUE;
+                    const std::wstring n = widen(gPresetFiles[i].name);
+                    if(MessageBoxW(dlg, (L"Delete the preset " + n + L"?").c_str(),
+                                   L"Presets", MB_YESNO | MB_ICONQUESTION) != IDYES)
+                        return TRUE;
+                    send("/presets/delete", "s", gPresetFiles[i].file.c_str());
+                    fillPresets(dlg);
+                    say(L"Deleted the preset " + n);
+                    SetFocus(GetDlgItem(dlg, IDC_PRESET_LIST));
+                    return TRUE;
+                }
+                case IDCANCEL:
+                    EndDialog(dlg, IDCANCEL);
+                    return TRUE;
+            }
+            break;
+    }
+    return FALSE;
+}
+
+// --------------------------------------------------------- MIDI learn
+
+//The engine's automation slots (Master's "automate"): 16, each moved by one
+//MIDI controller and moving up to 4 settings. MIDI learn takes a free slot.
+constexpr int kLearnSlots = 16, kLearnParams = 4;
+struct LearnSlot {
+    int         cc = -1, nrpn = -1, learning = -1;
+    std::string path[kLearnParams];
+    bool used() const
+    {
+        for(auto &p : path)
+            if(!p.empty())
+                return true;
+        return false;
+    }
+};
+LearnSlot    gLearn[kLearnSlots];
+std::string  gLearnWanted;      //the setting being learned now, or ""
+std::wstring gLearnLabel;
+bool         gLearnAsked = false; //its first answer has not come yet
+constexpr UINT_PTR kLearnTimer = 0x5A5;
+
+//! Ask for every slot; "/automate/active-slot" is asked last, and its answer
+//! marks the end of the round (learnRoundDone)
+void requestLearnSlots()
+{
+    for(int i = 0; i < kLearnSlots; ++i) {
+        const std::string s = "/automate/slot" + std::to_string(i) + "/";
+        request(s + "midi-cc");
+        request(s + "midi-nrpn");
+        request(s + "learning");
+        for(int j = 0; j < kLearnParams; ++j)
+            request(s + "param" + std::to_string(j) + "/path");
+    }
+    request("/automate/active-slot");
+}
+
+//! A setting by its path, as "Volume, in Part 1, Kit item 1, AddSynth"
+std::wstring describePath(const std::string &path)
+{
+    Node n = rootNode();
+    std::wstring where;
+    for(int depth = 0; depth < 16; ++depth) {
+        bool deeper = false;
+        for(const Node &c : children(n)) {
+            if(!c.section.empty() || path.compare(0, c.path.size(), c.path))
+                continue;
+            where += (where.empty() ? L"" : L", ") + nodeLabel(c);
+            n      = c;
+            deeper = true;
+            break;
+        }
+        if(!deeper)
+            break;
+    }
+    const std::string rest = path.substr(n.path.size());
+    std::wstring label = widen(rest);
+    for(const Param &p : allParams(n)) {
+        if(p.count > 0 && rest.compare(0, p.name.size(), p.name) == 0 &&
+           rest.size() > p.name.size() &&
+           isdigit((unsigned char)rest[p.name.size()])) {
+            const int i = atoi(rest.c_str() + p.name.size());
+            label = p.label + L", " + p.indexName + L" " + std::to_wstring(i + 1);
+            break;
+        }
+        if(rest == p.name) {
+            label = p.label;
+            break;
+        }
+    }
+    return where.empty() ? label : label + L", in " + where;
+}
+
+std::wstring controllerName(const LearnSlot &s)
+{
+    if(s.nrpn >= 0)
+        return L"NRPN " + std::to_wstring(s.nrpn);
+    if(s.cc >= 0)
+        return L"controller " + std::to_wstring(s.cc % 128) + L" on channel " +
+               std::to_wstring(s.cc / 128 + 1);
+    return L"no controller yet";
+}
+
+HWND gLinksDlg = nullptr;
+void fillLinks();
+
+//! A round of answers is complete
+void learnRoundDone()
+{
+    if(!gLearnWanted.empty()) {
+        const bool first = gLearnAsked;
+        gLearnAsked = false;
+        int at = -1, used = 0;
+        for(int i = 0; i < kLearnSlots; ++i) {
+            used += gLearn[i].used();
+            for(auto &p : gLearn[i].path)
+                if(p == gLearnWanted)
+                    at = i;
+        }
+        if(at < 0 && first) {
+            say(used >= kLearnSlots
+                    ? L"All 16 MIDI learn links are in use. Forget one in "
+                      L"Edit, MIDI learn links, first"
+                    : gLearnLabel + L" cannot be learned");
+            gLearnWanted.clear();
+        } else if(at >= 0 &&
+                  (gLearn[at].cc >= 0 || gLearn[at].nrpn >= 0)) {
+            say(gLearnLabel + L" now follows " + controllerName(gLearn[at]));
+            gLearnWanted.clear();
+        } else if(at < 0) //forgotten meanwhile
+            gLearnWanted.clear();
+        if(gLearnWanted.empty())
+            KillTimer(gMain, kLearnTimer);
+    }
+    if(gLinksDlg)
+        fillLinks();
+}
+
+//! Answers about the slots; true when the message was one
+bool learnReply(const char *msg, const char *args)
+{
+    if(strncmp(msg, "/automate/", 10))
+        return false;
+    if(!strcmp(msg, "/automate/active-slot")) {
+        learnRoundDone();
+        return true;
+    }
+    int i = -1, j = -1;
+    char field[32] = "";
+    if(sscanf(msg, "/automate/slot%d/%31s", &i, field) != 2 || i < 0 ||
+       i >= kLearnSlots)
+        return true;
+    LearnSlot &s = gLearn[i];
+    if(args[0] == 'i') {
+        const int v = rtosc_argument(msg, 0).i;
+        if(!strcmp(field, "midi-cc"))   s.cc = v;
+        if(!strcmp(field, "midi-nrpn")) s.nrpn = v;
+        if(!strcmp(field, "learning"))  s.learning = v;
+    } else if(args[0] == 's' && sscanf(field, "param%d/path", &j) == 1 &&
+              j >= 0 && j < kLearnParams)
+        s.path[j] = rtosc_argument(msg, 0).s;
+    return true;
+}
+
+//! The slots moving a setting
+std::vector<int> slotsOf(const std::string &path)
+{
+    std::vector<int> out;
+    for(int i = 0; i < kLearnSlots; ++i)
+        for(auto &p : gLearn[i].path)
+            if(p == path) {
+                out.push_back(i);
+                break;
+            }
+    return out;
+}
+
+//! Forget a slot: here at once, and in the engine
+void forgetSlot(int i)
+{
+    send(("/automate/slot" + std::to_string(i) + "/clear").c_str(), "");
+    gLearn[i] = LearnSlot();
+}
+
+bool learnable(const Ctl *c)
+{
+    return c && (c->kind == K_SLIDER || c->kind == K_CHECK || c->kind == K_COMBO) &&
+           c->p.type != 's';
+}
+
+//! Ctrl+L on a setting: the next MIDI controller moved will move it; on the
+//! setting being learned, stops learning
+void midiLearn()
+{
+    Ctl *c = focusedCtl();
+    if(!learnable(c)) {
+        say(L"MIDI learn works on a slider, list or check box of the settings: "
+            L"move to one first");
+        return;
+    }
+    const std::string path = c->p.path;
+    if(path == gLearnWanted) {
+        for(int i : slotsOf(path))
+            forgetSlot(i);
+        gLearnWanted.clear();
+        KillTimer(gMain, kLearnTimer);
+        say(L"MIDI learn cancelled");
+        return;
+    }
+    for(int i : slotsOf(path))
+        if(gLearn[i].cc >= 0 || gLearn[i].nrpn >= 0) {
+            say(c->p.label + L" already follows " + controllerName(gLearn[i]) +
+                L". Ctrl+Shift+L forgets that link");
+            return;
+        }
+    //an earlier learn not finished, of this setting or another: dropped
+    for(const std::string &w : {gLearnWanted, path})
+        if(!w.empty())
+            for(int i : slotsOf(w))
+                if(gLearn[i].cc < 0 && gLearn[i].nrpn < 0)
+                    forgetSlot(i);
+    send("/automate/learn-binding-new-slot", "s", path.c_str());
+    gLearnWanted = path;
+    gLearnLabel  = c->p.label;
+    gLearnAsked  = true;
+    requestLearnSlots();
+    SetTimer(gMain, kLearnTimer, 300, nullptr);
+    say(L"MIDI learn: move a knob, slider or wheel of your MIDI controller "
+        L"to link it to " + c->p.label + L". Ctrl+L again cancels");
+}
+
+//! Ctrl+Shift+L: the focused setting no longer follows a MIDI controller
+void midiForget()
+{
+    Ctl *c = focusedCtl();
+    if(!learnable(c)) {
+        say(L"Move to a setting first");
+        return;
+    }
+    std::vector<int> slots = slotsOf(c->p.path);
+    if(slots.empty()) {
+        say(c->p.label + L" follows no MIDI controller");
+        return;
+    }
+    for(int i : slots)
+        forgetSlot(i);
+    if(c->p.path == gLearnWanted) {
+        gLearnWanted.clear();
+        KillTimer(gMain, kLearnTimer);
+    }
+    say(c->p.label + L" no longer follows a MIDI controller");
+}
+
+std::vector<int> gLinkShown;
+
+void fillLinks()
+{
+    HWND l = GetDlgItem(gLinksDlg, IDC_LINK_LIST);
+    int sel = (int)SendMessageW(l, LB_GETCURSEL, 0, 0);
+    SendMessageW(l, LB_RESETCONTENT, 0, 0);
+    gLinkShown.clear();
+    for(int i = 0; i < kLearnSlots; ++i) {
+        const LearnSlot &s = gLearn[i];
+        if(!s.used())
+            continue;
+        std::wstring what;
+        for(auto &p : s.path)
+            if(!p.empty())
+                what += (what.empty() ? L"" : L"; ") + describePath(p);
+        std::wstring who = controllerName(s);
+        who[0] = (wchar_t)towupper(who[0]);
+        if(s.cc < 0 && s.nrpn < 0)
+            who = L"Waiting for a controller";
+        gLinkShown.push_back(i);
+        SendMessageW(l, LB_ADDSTRING, 0, (LPARAM)(who + L": " + what).c_str());
+    }
+    if(gLinkShown.empty())
+        SendMessageW(l, LB_ADDSTRING, 0,
+                     (LPARAM)L"(no links: Ctrl+L on a setting learns one)");
+    const int n = (int)SendMessageW(l, LB_GETCOUNT, 0, 0);
+    SendMessageW(l, LB_SETCURSEL, sel < 0 ? 0 : (sel < n ? sel : n - 1), 0);
+}
+
+INT_PTR CALLBACK linksProc(HWND dlg, UINT msg, WPARAM wp, LPARAM)
+{
+    switch(msg) {
+        case WM_INITDIALOG:
+            gLinksDlg = dlg;
+            fillLinks();
+            SetFocus(GetDlgItem(dlg, IDC_LINK_LIST));
+            return FALSE;
+        case WM_COMMAND:
+            switch(LOWORD(wp)) {
+                case IDC_LINK_FORGET: {
+                    int sel = (int)SendDlgItemMessageW(dlg, IDC_LINK_LIST,
+                                                       LB_GETCURSEL, 0, 0);
+                    if(sel < 0 || sel >= (int)gLinkShown.size())
+                        return TRUE;
+                    forgetSlot(gLinkShown[sel]);
+                    fillLinks();
+                    say(L"Forgotten");
+                    SetFocus(GetDlgItem(dlg, IDC_LINK_LIST));
+                    return TRUE;
+                }
+                case IDC_LINK_CLEAR:
+                    if(gLinkShown.empty() ||
+                       MessageBoxW(dlg, L"Forget every MIDI learn link?",
+                                   L"MIDI learn links",
+                                   MB_YESNO | MB_ICONQUESTION) != IDYES)
+                        return TRUE;
+                    for(int i = 0; i < kLearnSlots; ++i)
+                        if(gLearn[i].used())
+                            forgetSlot(i);
+                    fillLinks();
+                    say(L"Every link forgotten");
+                    SetFocus(GetDlgItem(dlg, IDC_LINK_LIST));
+                    return TRUE;
+                case IDOK:
+                case IDCANCEL:
+                    EndDialog(dlg, IDCANCEL);
+                    return TRUE;
+            }
+            break;
+        case WM_DESTROY:
+            gLinksDlg = nullptr;
+            break;
+    }
+    return FALSE;
+}
+
 // ------------------------------------------------- part names in tree
 
 void updatePartItem(int part)
@@ -1502,6 +2271,17 @@ void requestPartNames()
 //! Replies the tree and the bank browser want (whatever the pane shows)
 void handleSideMessage(const char *msg, const char *args)
 {
+    if(presetReply(msg, args) || learnReply(msg, args))
+        return;
+    if(!strcmp(msg, "/presets/scan-for-presets")) {
+        presetScanReply(msg, args);
+        return;
+    }
+    if(!gEnvPointsPath.empty() && gEnvPointsPath == msg &&
+       (args[0] == 'i' || args[0] == 'c')) {
+        envelopePoints(rtosc_argument(msg, 0).i);
+        return;
+    }
     if(!strcmp(msg, "/HDDRecorder/status") && args[0] == 'i') {
         recorderStatus(rtosc_argument(msg, 0).i);
         return;
@@ -1936,6 +2716,12 @@ const wchar_t *kHelp =
     L"Ctrl+I: open an instrument (.xiz) into the current part\n"
     L"Ctrl+Shift+S: save the current part as an instrument\n"
     L"Ctrl+Z, Ctrl+Y: undo, redo\n"
+    L"Ctrl+Shift+C, Ctrl+Shift+V: copy the settings of the current component "
+    L"(envelope, LFO, filter, oscillator, effect, voice, engine ...), and "
+    L"paste them into another of the same kind\n"
+    L"Ctrl+Shift+P: saved presets of the current component\n"
+    L"Ctrl+L: MIDI learn the focused setting (then move a control of your "
+    L"MIDI device); Ctrl+Shift+L forgets its link\n"
     L"Ctrl+Comma: audio and MIDI settings\n"
     L"F1: this list\n\n"
     L"Everything is described in MANUAL.txt, next to the program.";
@@ -2035,8 +2821,9 @@ void command(int id)
             MessageBoxW(gMain, kHelp, L"Keys", MB_OK);
             break;
         case IDM_ABOUT: {
-            std::wstring t = L"ZynAddSubFX Accessible Edition\n\n"
-                L"ZynAddSubFX version " +
+            std::wstring t = L"ZynAddSubFX Accessible Edition, version "
+                L"" ZYN_ACCESSIBLE_VERSION L"\n\n"
+                L"Based on ZynAddSubFX " +
                 std::to_wstring(zyn::version.get_major()) + L"." +
                 std::to_wstring(zyn::version.get_minor()) + L"." +
                 std::to_wstring(zyn::version.get_revision()) +
@@ -2097,6 +2884,25 @@ void command(int id)
         case IDM_BANK:
             openBanks();
             break;
+        case IDM_COPY_GROUP:
+            copyGroup();
+            break;
+        case IDM_PASTE_GROUP:
+            startJob(JOB_PASTE);
+            break;
+        case IDM_PRESETS:
+            startJob(JOB_PRESETS);
+            break;
+        case IDM_MIDI_LEARN:
+            midiLearn();
+            break;
+        case IDM_MIDI_FORGET:
+            midiForget();
+            break;
+        case IDM_MIDI_LINKS:
+            DialogBoxParamW(gInst, MAKEINTRESOURCEW(IDD_MIDILINKS), gMain,
+                            linksProc, 0);
+            break;
         case IDM_PLAY:
             openPlay();
             break;
@@ -2132,6 +2938,19 @@ HMENU makeMenu()
     AppendMenuW(edit, MF_STRING, IDM_REDO, L"&Redo\tCtrl+Y");
     AppendMenuW(edit, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(edit, MF_STRING, IDM_FIND, L"&Find a setting...\tCtrl+F");
+    AppendMenuW(edit, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(edit, MF_STRING, IDM_COPY_GROUP,
+                L"&Copy this component's settings\tCtrl+Shift+C");
+    AppendMenuW(edit, MF_STRING, IDM_PASTE_GROUP,
+                L"&Paste into this component\tCtrl+Shift+V");
+    AppendMenuW(edit, MF_STRING, IDM_PRESETS,
+                L"Pr&esets of this component...\tCtrl+Shift+P");
+    AppendMenuW(edit, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(edit, MF_STRING, IDM_MIDI_LEARN,
+                L"MIDI &learn the focused setting\tCtrl+L");
+    AppendMenuW(edit, MF_STRING, IDM_MIDI_FORGET,
+                L"Forget the focused setting's &MIDI link\tCtrl+Shift+L");
+    AppendMenuW(edit, MF_STRING, IDM_MIDI_LINKS, L"MIDI learn l&inks...");
     AppendMenuW(go, MF_STRING, IDM_SWITCH_PANE,
                 L"&Tree or settings\tF6");
     AppendMenuW(go, MF_STRING, IDM_PREV_GROUP,
@@ -2182,6 +3001,11 @@ HACCEL makeAccel()
         {FCONTROL | FVIRTKEY, 'F', IDM_FIND},
         {FVIRTKEY, VK_F5, IDM_HOLD_NOTE},
         {FCONTROL | FVIRTKEY, 'R', IDM_RECORD},
+        {FCONTROL | FSHIFT | FVIRTKEY, 'C', IDM_COPY_GROUP},
+        {FCONTROL | FSHIFT | FVIRTKEY, 'V', IDM_PASTE_GROUP},
+        {FCONTROL | FSHIFT | FVIRTKEY, 'P', IDM_PRESETS},
+        {FCONTROL | FVIRTKEY, 'L', IDM_MIDI_LEARN},
+        {FCONTROL | FSHIFT | FVIRTKEY, 'L', IDM_MIDI_FORGET},
     };
     return CreateAcceleratorTableW(a, sizeof(a) / sizeof(a[0]));
 }
@@ -2328,6 +3152,8 @@ LRESULT CALLBACK canvasProc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             if(c.kind == K_INDEX) {
                 if(pos != (int)c.value)
                     chooseElement(c, pos);
+                if(isPointChooser(c)) //the point's value and time together
+                    choosePoint(pos);
                 return 0;
             }
             if(c.known && pos == valueToPos(c.p, c.value))
@@ -2453,10 +3279,20 @@ LRESULT CALLBACK mainProc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
             }
             if(wp == kRefreshTimer) { //refreshPaneSoon
                 KillTimer(h, kRefreshTimer);
-                for(auto &c : gCtls)
-                    if(c->kind != K_BUTTON && c->kind != K_INDEX &&
-                       c->kind != K_HEADING)
-                        request(c->p.path);
+                requestPane();
+                return 0;
+            }
+            if(wp == kLearnTimer) { //waiting for a MIDI controller
+                requestLearnSlots();
+                return 0;
+            }
+            if(wp == kJobTimer) { //paste or presets: no answer came
+                KillTimer(h, kJobTimer);
+                if(gJob.op != JOB_NONE) {
+                    gJob.op = JOB_NONE;
+                    say(L"The engine did not answer. Is this part and kit "
+                        L"item switched on?");
+                }
                 return 0;
             }
             break;
@@ -2473,6 +3309,10 @@ LRESULT CALLBACK mainProc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
                          r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
             return 0;
         }
+        case WM_PRESETS: //startJob got its answers
+            DialogBoxParamW(gInst, MAKEINTRESOURCEW(IDD_PRESETS), h,
+                            presetsProc, 0);
+            return 0;
         case WM_CLOSE:
             DestroyWindow(h);
             return 0;
@@ -2643,6 +3483,12 @@ void handleMessage(const char *msg)
                 request(c->p.path);
         if(prefix == "/" || prefix.compare(0, 5, "/part") == 0)
             requestPartNames();
+        if(prefix == "/" || prefix.compare(0, 9, "/automate") == 0)
+            requestLearnSlots();
+        if(!gEnvPointsPath.empty() &&
+           (pane.compare(0, prefix.size(), prefix) == 0 ||
+            prefix.compare(0, pane.size(), pane) == 0))
+            request(gEnvPointsPath);
         return;
     }
     if(!strcmp(msg, "/show")) {
@@ -2723,6 +3569,7 @@ ui_handle_t createUi(Fl_Osc_Interface *, void *exit)
     TreeView_SelectItem(gTree, root);
     SetFocus(gTree);
     requestPartNames();
+    requestLearnSlots();
     loadUiSettings();
     status(L"Ready. F1 lists the keys.");
     return (ui_handle_t)gMain;

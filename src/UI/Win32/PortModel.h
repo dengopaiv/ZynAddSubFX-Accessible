@@ -47,6 +47,9 @@ struct Param {
     std::string  indexSuffix;    //!< what follows an element's number in its
                                  //!< path ("/Enabled" in VoicePar3/Enabled)
     bool         multiline = false; //!< text of several lines
+    std::string  indexFrom;      //!< an action whose argument is the element
+                                 //!< chosen in this array of the same group
+                                 //!< (the envelope's "Penvval")
 };
 
 //! One node of the tree: a group of parameters and further groups
@@ -85,6 +88,10 @@ std::vector<Param> params(const Node &n);
 //! (e.g. the presets of an effect slot's current effect type); empty if none
 std::vector<std::pair<int, std::wstring>>
 groupPortOptions(const Node &n, const std::string &group, const std::string &port);
+
+//! The engine's class of the group at @p groupPath ("EnvelopeParams",
+//! "OscilGen" ...), from its "self" port; empty when it has none
+std::string groupClass(const std::string &groupPath);
 
 //! The part a path belongs to (0 for "/part0/..."), or -1
 int partOfPath(const std::string &path);

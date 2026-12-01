@@ -73,22 +73,32 @@ Added on 26 November 2026:
   * AddSynth's voice switches work;
   * many clearer names and values.
 
+Added on 1 December 2026, for release 1.0.0:
+
+* **Every 0 to 127 setting reads in its own terms**, by the formula the
+  engine uses for it (`overlay::formatZyn`): an LFO's depth in cents,
+  octaves or percent by what it moves, effect times in milliseconds,
+  cut-offs in hertz, velocity curves, degrees, factors; a percentage where
+  there is no unit.
+* **MIDI learn** (Ctrl+L, Ctrl+Shift+L, Edit, MIDI learn links), on the
+  engine's automation slots, saved with the session.
+* **Copy, paste and presets of components** (Ctrl+Shift+C, Ctrl+Shift+V,
+  Ctrl+Shift+P), through MiddleWare's preset store, with the type checked
+  before a paste. LFO preset files now load (they were saved under a type
+  that pasting never looked for), and presets go to
+  `%APPDATA%\ZynAddSubFX\presets`.
+* **Adding and deleting free-mode envelope points**, with the engine's
+  `addPoint` and `delPoint`; the point choosers move together and stop at
+  the last point.
+* **Files in Windows-1252 that claim UTF-8** load (`XMLwrapper`).
+* The user checked the edition by hand with screen readers before the
+  release (decided 1 December 2026).
+
 Still open:
 
-* **Listening tests** with NVDA, JAWS and Narrator by a person, and sound
-  checked by ear. Only the automated checks above have been run.
-* **Value formatting (Phase 6)** covers units from the engine plus panning,
-  detune, keys and times. Many 0 to 127 parameters still read as plain
-  numbers where the engine has no unit for them.
 * **The plugin (Phase 10)**: dropped (decided 26 November 2026). Neither a
   plugin nor macOS or Linux versions are goals; the edition is a Windows
   standalone program.
-* **Not yet in the interface**:
-  * MIDI learn;
-  * copying and pasting presets of components;
-  * adding and deleting free-mode envelope points (the engine keeps those
-    ports internal).
-  The manual says so where each would be.
 * **Upstream's own "Build CI"** also runs on the fork. Its first run found
   missing plugin stubs. With those fixed (`9e6fc63`), every job passes,
   builds and tests included: Ubuntu gcc, Ubuntu clang with lld, and macOS

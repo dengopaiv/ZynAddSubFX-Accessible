@@ -299,6 +299,20 @@ groupPortOptions(const Node &n, const std::string &group, const std::string &por
     return out;
 }
 
+std::string groupClass(const std::string &groupPath)
+{
+    const std::string self = groupPath + "self";
+    const rtosc::Port *p = zyn::MiddleWare::getAllPorts().apropos(self.c_str());
+    if(!p)
+        return std::string();
+    //apropos finds the nearest port it can: only the group's own "self"
+    std::string name = p->name;
+    if(name.compare(0, 4, "self") != 0)
+        return std::string();
+    const char *c = p->meta()["class"];
+    return c ? c : std::string();
+}
+
 int partOfPath(const std::string &path)
 {
     if(path.compare(0, 5, "/part") != 0)

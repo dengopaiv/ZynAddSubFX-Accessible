@@ -25,3 +25,16 @@
 #define IDD_HOLDNOTE         500
 #define IDC_HOLD_NOTE        501
 #define IDC_HOLD_VELOCITY    502
+
+#define IDD_PRESETS          600
+#define IDC_PRESET_LABEL     601
+#define IDC_PRESET_LIST      602
+#define IDC_PRESET_NAME      603
+#define IDC_PRESET_LOAD      604
+#define IDC_PRESET_SAVE      605
+#define IDC_PRESET_DELETE    606
+
+#define IDD_MIDILINKS        700
+#define IDC_LINK_LIST        701
+#define IDC_LINK_FORGET      702
+#define IDC_LINK_CLEAR       703

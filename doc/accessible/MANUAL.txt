@@ -1,7 +1,8 @@
 ZynAddSubFX Accessible Edition: the manual
 ==========================================
 
-Version 3.0.7 (development), November 2026.
+Version 1.0.0, December 2026. The synthesizer is ZynAddSubFX 3.0.7 (the
+development version after 3.0.6).
 
 This manual describes everything in ZynAddSubFX Accessible Edition: how to
 start it, how to move around it, every key, every menu command and dialog,
@@ -109,7 +110,7 @@ everything it needs, including the Microsoft Visual C++ runtime libraries.
 
 --- 2.2 Installing
 
-1. Unzip ZynAddSubFX-Accessible-3.0.7-win64.zip anywhere you like, for
+1. Unzip ZynAddSubFX-Accessible-1.0.0-win64.zip anywhere you like, for
    example in your Documents folder or on a USB stick. You do not need
    administrator rights.
 2. The folder holds:
@@ -464,7 +465,21 @@ where the program knows it:
   setting uses its lowest value for random panning;
 - detune: "0, none", "+120";
 - keys: "C4 (60)", where 60 is the MIDI note number;
-- otherwise the plain number the synthesizer uses, often from 0 to 127.
+- degrees and octaves: "Starting Phase, 90 degrees", "Intensity of LFO,
+  2.00 octaves" (a filter LFO);
+- velocity sensing: "linear", "off, velocity ignored", or the curve's
+  exponent, "curve exponent 2.83, more sensitive";
+- factors: "Room size times 2.50", "Q 1.00";
+- special values by name: "off", "none", "random", "tempo sync off";
+- for settings with no unit of their own: where the value is in its range,
+  "0 %" to "100 %", or "-50 %" to "+50 %" around a centre ("0 %,
+  centre").
+
+These readings follow the formulas the synthesizer itself uses, so the
+same value can read differently in different places: an LFO's intensity
+is in cents for a frequency LFO, in octaves for a filter LFO and in percent
+for an amplitude LFO. The underlying number, mostly 0 to 127, is what
+Enter (type a value) shows and takes.
 
 Keys:
 
@@ -592,6 +607,11 @@ so on) open a menu directly. Shortcuts are shown next to each command.
   earlier changes.
 - Redo (Ctrl+Y): do an undone change again.
 - Find a setting... (Ctrl+F): section 6.5.
+- Copy this component's settings (Ctrl+Shift+C), Paste into this component
+  (Ctrl+Shift+V), Presets of this component... (Ctrl+Shift+P): section
+  9.11.
+- MIDI learn the focused setting (Ctrl+L), Forget the focused setting's
+  MIDI link (Ctrl+Shift+L), MIDI learn links...: section 9.12.
 
 --- 8.3 Go
 
@@ -815,6 +835,76 @@ At the start after a crash: section 2.5.
 Some errors come from the synthesizer itself, for example when a file
 cannot be read or a tuning text has an error. They are spoken and shown in
 the status bar.
+
+--- 9.11 Copy, paste and presets: Ctrl+Shift+C, Ctrl+Shift+V, Ctrl+Shift+P
+
+The settings of one component can be copied and pasted into another of the
+same kind, and saved as a named preset. A component is one of these:
+
+- an envelope, an LFO, a filter, an oscillator, a resonance;
+- a vowel of a formant filter;
+- an effect slot (the effect with all its settings);
+- an AddSynth voice;
+- a whole engine: AddSynth, SubSynth or PADsynth of a kit item.
+
+The commands work on the component of the group chosen in the tree, or the
+component that group is inside of. In "Voice 2, Unison" it is Voice 2; in
+"Amplitude envelope" the envelope; in "PADsynth, Punch" all of PADsynth.
+
+1. Choose the component in the tree, or any group or setting inside it,
+   and press Ctrl+Shift+C. The program says "Copied Amplitude envelope".
+2. Go to another component of the same kind, for example the amplitude
+   envelope of another voice or part, and press Ctrl+Shift+V. The program
+   says "Pasted into Amplitude envelope" and the settings show the pasted
+   values. Undo (Ctrl+Z) does not take a paste back.
+
+A paste into a component of another kind is refused, with a message such as
+"The copied settings are an amplitude envelope, so they cannot be pasted
+into Frequency envelope, which is a frequency envelope". Envelopes of the
+same kind fit each other wherever they are (a voice's amplitude envelope
+and the global one); LFOs all fit each other. The copied settings stay
+until something else is copied or the program closes.
+
+Presets are copies kept in files, for use in later sessions. Ctrl+Shift+P
+opens the Presets dialog for the current component:
+
+- "Saved presets": the presets saved for this kind of component. Enter, or
+  "Load the chosen preset", loads one into the component.
+- "Name for a new preset", and "Save as a new preset": saves the
+  component's current settings under that name.
+- "Delete the chosen preset" deletes its file, after asking.
+
+The files are in %APPDATA%\ZynAddSubFX\presets (section 25.1).
+
+An engine that is switched off in its kit item has no settings, so nothing
+can be copied from it or pasted into it: switch it on first.
+
+--- 9.12 MIDI learn: Ctrl+L
+
+MIDI learn links a knob, fader, wheel or pedal of a MIDI controller to a
+setting. Moving the knob then moves the setting, from its lowest value to
+its highest.
+
+1. In the settings, move to the slider, list or check box to control.
+2. Press Ctrl+L. The program says "MIDI learn: move a knob, slider or
+   wheel of your MIDI controller to link it to Part Volume".
+3. Move the knob. The program says "Part Volume now follows controller 21
+   on channel 1". The link is made.
+
+Ctrl+L again before moving a knob cancels. Ctrl+L on a setting that is
+already linked says which controller moves it.
+
+Ctrl+Shift+L on a linked setting forgets its link.
+
+Edit, MIDI learn links... lists every link: "Controller 21 on channel 1:
+Part Volume, in Part 1". "Forget the chosen link" and "Forget all links"
+remove them.
+
+There can be 16 links. They are saved with the session (.xmz) and come
+back when it is opened. A controller with a fixed job (the modulation
+wheel, volume, sustain and the others in chapter 26) still does that job
+as well as moving the linked setting, so link knobs that send other
+controller numbers.
 
 
 PART THREE: THE SYNTHESIZER
@@ -1472,10 +1562,22 @@ envelope stays while the key is held: Location of the sustain point.
 
 The points are two choosers with their values (section 7.7): "Point number,
 for Point time" with "Point time, Point N" (in milliseconds), and "Point
-number, for Point value" with "Point value, Point N". A new free-mode
-envelope has as many points as the fixed shape it came from. Adding and
-removing points is not possible in this edition yet: change the existing
-ones; a point with the same value as the one before it adds nothing.
+number, for Point value" with "Point value, Point N". The two choosers
+move together: choosing point 3 on one chooses it on the other. They go as
+far as the envelope's last point and say how many there are: "Point 3 of
+5". A new free-mode envelope has as many points as the fixed shape it came
+from.
+
+Two buttons after them add and delete points:
+
+- "Add a point after the chosen point" inserts a copy of the chosen point
+  right after it; change its time and value. The program says "Added point
+  4, a copy of point 3. The envelope has 6 points."
+- "Delete the chosen point" deletes it. The first and last points cannot be
+  deleted, and an envelope keeps at least 3 points.
+
+Both switch the envelope to free mode. An envelope has at most 40 points.
+The sustain point moves along with the points around it.
 
 
 == 19. LFOs
@@ -1828,7 +1930,9 @@ PART FOUR: REFERENCE
   here except when you save an instrument into a bank yourself.
 - %APPDATA%\ZynAddSubFX (usually C:\Users\<you>\AppData\Roaming\ZynAddSubFX):
   zynaddsubfxXML.cfg, the settings: audio and MIDI devices, the bank and
-  preset folders, the Settings group's values.
+  preset folders, the Settings group's values; accessible-ui.ini, this
+  interface's own choices (the held note); and the presets folder, with the
+  presets you save (section 9.11).
 - %LOCALAPPDATA%\ZynAddSubFX (usually C:\Users\<you>\AppData\Local\ZynAddSubFX):
   the automatic saves (zynaddsubfx-<number>-autosave.xmz) and the bank
   cache (zynaddsubfx-bank-cache.xml, which makes opening the bank browser
@@ -1847,8 +1951,9 @@ To reset all settings, close the program and delete zynaddsubfxXML.cfg.
 - .scl and .kbm: Scala scale and keyboard mapping files (chapter 23).
 - .wav: recordings, written by File, Record to WAV file (Ctrl+R, section
   9.8). Only written, never opened by the program.
-- .xpz: presets of single components (envelopes, filters ...), used by
-  upstream's copy and paste; not used by this edition's interface yet.
+- .xpz: presets of single components (envelopes, filters, voices ...):
+  Edit, Presets of this component (Ctrl+Shift+P, section 9.11). They are
+  saved in %APPDATA%\ZynAddSubFX\presets.
 
 All of them are compressed XML; any other ZynAddSubFX, on any system, opens
 them. The compression level is a setting (chapter 24).
@@ -2053,14 +2158,15 @@ I pressed the numeric keypad's asterisk in the tree and nothing opened.
   groups. Open them one at a time with Right Arrow.
 
 How do I copy a voice or an envelope to another?
-- Copying and pasting of components is not in this edition yet. Save the
-  instrument and load it into another part, or use Alt+Left and Alt+Right
-  to compare settings group by group.
+- Ctrl+Shift+C on it, Ctrl+Shift+V on the other (section 9.11).
 
 Can I connect a knob of my MIDI keyboard to any setting (MIDI learn)?
-- Not from this interface yet. The synthesizer has MIDI learn; its
-  mappings can be made with upstream's tools and opened with the -M option
-  (chapter 27). The controllers in chapter 26 work without any mapping.
+- Yes: Ctrl+L on the setting, then move the knob (section 9.12).
+
+A file from an older or other program does not open.
+- Some older instruments say their text is UTF-8 but were written in
+  another character set (an author's name with an accent). The program
+  reads such files as Windows-1252, so they open.
 
 Where are upstream's graphical parts, like the oscilloscope?
 - They are removed. The values they showed are all in the settings.
@@ -2087,6 +2193,9 @@ Anywhere in the main window
   F5                  hold a note on the current part, or stop it
   Ctrl+F              find a setting
   Ctrl+Z, Ctrl+Y      undo, redo
+  Ctrl+Shift+C        copy the current component's settings
+  Ctrl+Shift+V        paste into the current component
+  Ctrl+Shift+P        presets of the current component
   Ctrl+Comma          audio and MIDI devices
   Alt+Left, Alt+Right previous or next group of the same kind
   Alt+F4              exit
@@ -2101,6 +2210,8 @@ In the tree
 In the settings
   Tab, Shift+Tab      next, previous control
   Ctrl+Down, Ctrl+Up  next, previous section
+  Ctrl+L              MIDI learn the focused setting
+  Ctrl+Shift+L        forget the focused setting's MIDI link
   Escape              (in dialogs) close
 
 On a slider

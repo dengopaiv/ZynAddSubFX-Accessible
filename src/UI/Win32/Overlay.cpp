@@ -288,6 +288,22 @@ void addExtras(const Node &n, std::vector<Param> &params)
             L"Use as base function",
             L"Makes the current waveform the base function"));
     }
+    if(seg.size() > 8 && seg.compare(seg.size() - 8, 8, "Envelope") == 0) {
+        //free mode's points: the engine's own add and delete, at the point
+        //chosen with the point number
+        Param a = action(n.path, "addPoint",
+            L"Add a point after the chosen point",
+            L"Inserts a copy of the point chosen with the point number right "
+            L"after it, and switches the envelope to free mode");
+        a.indexFrom = "Penvval";
+        params.push_back(a);
+        Param d = action(n.path, "delPoint", L"Delete the chosen point",
+            L"Deletes the point chosen with the point number, and switches "
+            L"the envelope to free mode. The first and the last point stay, "
+            L"and an envelope keeps at least 3 points");
+        d.indexFrom = "Penvval";
+        params.push_back(d);
+    }
     if(seg == "padpars")
         params.push_back(action(n.path, "prepare",
             L"Apply changes (rebuild the PADsynth samples)",
@@ -540,6 +556,403 @@ static std::wstring noteName(int n)
            L" (" + std::to_wstring(n) + L")";
 }
 
+static std::wstring fmtw(const wchar_t *f, double v)
+{
+    wchar_t b[64];
+    swprintf(b, 64, f, v);
+    return b;
+}
+
+static std::wstring hz(double f)
+{
+    if(f >= 1000.0)
+        return fmtw(L"%.2f kHz", f / 1000.0);
+    return fmtw(f < 10 ? L"%.2f Hz" : L"%.0f Hz", f);
+}
+
+static std::wstring ms(double t)
+{
+    if(t >= 1000.0)
+        return fmtw(L"%.2f s", t / 1000.0);
+    return fmtw(t < 10 ? L"%.1f ms" : L"%.0f ms", t);
+}
+
+static std::wstring signedText(double v, const wchar_t *f)
+{
+    const std::wstring s = fmtw(f, std::fabs(v));
+    if(s == fmtw(f, 0.0)) //rounds to nothing: no sign
+        return s;
+    return (v > 0 ? L"+" : L"-") + s;
+}
+
+//! 64 is the middle: "+12 %", "-50 %", "0 %, centre"
+static std::wstring centredPercent(double v)
+{
+    const double d = (v - 64) * 100.0 / 64.0;
+    return std::lround(d) == 0 ? L"0 %, centre" : signedText(d, L"%.0f %%");
+}
+
+//! A velocity sensing curve (VelF in Util.cpp): 127 ignores velocity, 64 is
+//! linear, lower values are more sensitive
+static std::wstring velocityCurve(int v)
+{
+    if(v >= 127)
+        return L"off, velocity ignored";
+    if(v == 64)
+        return L"linear";
+    const double x = std::pow(8.0, (64.0 - v) / 64.0);
+    return fmtw(L"curve exponent %.2f", x) +
+           (v < 64 ? L", more sensitive" : L", less sensitive");
+}
+
+//! A path's segment @p back levels above its last one, without numbers:
+//! "/sysefx0/Echo/Pdelay": 1 is "Echo", 2 "sysefx"
+static std::string segmentAbove(const std::string &path, int back)
+{
+    size_t end = path.size();
+    for(int i = 0; i < back && end != std::string::npos; ++i) {
+        end = path.rfind('/', end - 1);
+        if(end == 0 || end == std::string::npos)
+            return std::string();
+    }
+    const size_t start = path.rfind('/', end - 1);
+    std::string s = path.substr(start + 1, end - start - 1);
+    while(!s.empty() && isdigit((unsigned char)s.back()))
+        s.pop_back();
+    return s;
+}
+
+static bool endsWith(const std::string &s, const char *e)
+{
+    const size_t n = strlen(e);
+    return s.size() >= n && s.compare(s.size() - n, n, e) == 0;
+}
+
+//! The engine's own meaning of a 0 to 127 setting that has no unit in its
+//! metadata, from the code that uses it (src/Synth, src/Effects ...)
+static std::wstring formatZyn(const Param &p, double v, int iv)
+{
+    const std::string &n = p.name;
+    const std::string grp = segmentAbove(p.path, 1); //"AmpLfo", "Echo" ...
+    const std::string grp2 = segmentAbove(p.path, 2);
+    const double t = v / 127.0;
+    auto pct = [&]() { return fmtw(L"%.0f %%", t * 100.0); };
+
+    //velocity sensing curves
+    if(endsWith(n, "VelocityScaleFunction") || n == "Pvelsns" ||
+       n == "PPunchVelocitySensing")
+        return velocityCurve(iv);
+
+    //LFOs; their depth depends on what they move
+    if(endsWith(grp, "Lfo")) {
+        if(n == "Pintensity") {
+            if(grp == "AmpLfo")
+                return pct();
+            if(grp == "FilterLfo")
+                return fmtw(L"%.2f octaves", t * 4.0);
+            return fmtw(L"%.0f cents", std::pow(2.0, t * 11.0) - 1.0);
+        }
+        if(n == "Pstartphase")
+            return iv == 0 ? L"random"
+                           : fmtw(L"%.0f degrees", (v - 64) * 360.0 / 127.0);
+        if(n == "Pcutoff")
+            return iv == 127 ? L"off" : hz((v + 7) * (v + 7) / 450.56);
+        if(n == "Prandomness")
+            return pct();
+        if(n == "Pfreqrand")
+            return iv == 0 ? L"off" : fmtw(L"up to %.2f octaves", t * t * 4.0);
+        if(n == "Pstretch")
+            return iv == 64 ? L"0 %, none" : centredPercent(v);
+        if(n == "numerator" || n == "denominator")
+            return iv == 0 ? L"0, tempo sync off" : std::to_wstring(iv);
+    }
+
+    //envelopes; their values depend on what they move
+    if(endsWith(grp, "Envelope")) {
+        if(n == "PA_dt" || n == "PD_dt" || n == "PR_dt")
+            return ms((std::pow(2.0, t * 12.0) - 1.0) * 10.0);
+        if(n == "Penvsustain")
+            return iv == 0 ? L"none" : L"point " + std::to_wstring(iv + 1);
+        if(n == "Penvstretch")
+            return iv == 0 ? L"off" : fmtw(L"%.0f %%", v * 100.0 / 64.0);
+        if(n == "PA_val" || n == "PD_val" || n == "PS_val" || n == "PR_val" ||
+           n == "Penvval") {
+            if(grp == "AmpEnvelope" || grp == "FMAmpEnvelope")
+                return pct();
+            if(grp == "FreqEnvelope" || grp == "FMFreqEnvelope") {
+                double c = (std::pow(2.0, 6.0 * std::fabs(v - 64) / 64.0) - 1.0) *
+                           100.0;
+                return signedText(v < 64 ? -c : c, L"%.0f cents");
+            }
+            if(grp == "FilterEnvelope")
+                return signedText((v - 64) * 6.0 / 64.0, L"%.2f octaves");
+            if(grp == "BandWidthEnvelope")
+                return fmtw(L"bandwidth times %.2f",
+                            std::pow(2.0, (v - 64) * 10.0 / 64.0));
+        }
+    }
+
+    //formant filters and their vowels
+    if(n == "Pcenterfreq")
+        return hz(10000.0 * std::pow(10.0, -2.0 * (1.0 - t)));
+    if(n == "Poctavesfreq")
+        return fmtw(L"%.2f octaves", 0.25 + 10.0 * t);
+    if(grp == "Pformants") {
+        if(n == "amp")
+            return iv == 127 ? L"0 dB" : fmtw(L"%.1f dB", -80.0 * (1.0 - t));
+        if(n == "q")
+            return fmtw(L"Q times %.2f", std::pow(25.0, (v - 32) / 64.0));
+        if(n == "freq")
+            return pct();
+    }
+    if(n == "Pformantslowness" || n == "Pvowelclearness" ||
+       n == "Psequencestretch")
+        return pct();
+    //the comb filter's (and the effects') cut-off filters
+    if(n == "Phpf") {
+        if(iv == 0)
+            return L"off";
+        const double base = grp == "Distortion" || grp == "Sympathetic"
+                                ? 25000.0 : 10000.0;
+        return hz(std::pow(base, std::sqrt(t)) + 20.0);
+    }
+    if(n == "Plpf")
+        return iv == 127 ? L"off" : hz(std::pow(25000.0, std::sqrt(t)) + 40.0);
+
+    //AddSynth, PADsynth, SubSynth
+    if(n == "PPunchStrength")
+        return iv == 0 ? L"off" : fmtw(L"+%.1f dB", 30.0 * t);
+    if(n == "PPunchTime")
+        return ms(std::pow(10.0, 3.0 * t) / 10.0);
+    if(n == "PPunchStretch")
+        return iv == 0 ? L"off" : fmtw(L"%.0f %%", v * 100.0 / 64.0);
+    if(n == "PFilterVelocityScale" || n == "PGlobalFilterVelocityScale")
+        return iv == 0 ? L"off" : fmtw(L"up to %.2f octaves", t * 6.0);
+    if(n == "Fadein_adjustment")
+        return iv == 0 ? L"no fade-in"
+                       : fmtw(L"fade-in times %.2f", (v / 20.0) * (v / 20.0));
+    if(n == "PfixedfreqET")
+        return iv == 0 ? L"0, no key tracking"
+                       : fmtw(L"key tracking %.0f %%",
+                              (std::pow(2.0, (v - 1) / 63.0) - 1.0) *
+                              (v > 64 ? std::log2(3.0) : 1.0) * 100.0);
+    if(n == "PBendAdjust")
+        return iv == 64 ? L"off"
+                        : fmtw(L"pitch bend times %.2f", (v - 64) / 24.0);
+    if(n == "POffsetHz") {
+        const double o = (v - 64) / 64.0;
+        return signedText(15.0 * o * std::sqrt(std::fabs(o)), L"%.2f Hz");
+    }
+    if(n == "PBandwidth" && grp == "GlobalPar") {
+        const double b = (v - 64) / 64.0;
+        return fmtw(L"detune times %.2f",
+                    std::pow(2.0, b * std::pow(std::fabs(b), 0.2) * 5.0));
+    }
+    if(n == "PDelay")
+        return iv == 0 ? L"none"
+                       : ms((std::pow(50.0, t) - 1.0) * 100.0);
+    if(n == "Poscilphase" || n == "PFMoscilphase")
+        return fmtw(L"%.0f degrees", (v - 64) * 360.0 / 128.0);
+    if(n == "PFMVolumeDamp")
+        return iv == 64 ? L"64, none" : centredPercent(v);
+    if(n == "Unison_frequency_spread")
+        return fmtw(L"%.1f cents", (t * 2.0) * (t * 2.0) * 50.0);
+    if(n == "Unison_phase_randomness" || n == "Unison_stereo_spread" ||
+       n == "Unison_vibratto")
+        return pct();
+    if(n == "Unison_vibratto_speed")
+        return hz(1.0 / (0.25 * std::pow(2.0, (1.0 - t) * 4.0)));
+    if(grp == "padpars" && n == "PVolume")
+        return fmtw(L"%.1f dB", -60.0 * (1.0 - v / 96.0));
+    if(n == "Php.freqmult" || n == "Php.modulator.freq")
+        return L"times " + std::to_wstring((int)std::floor(std::pow(2.0, 5.0 * t)));
+    if(n == "Php.width")
+        return fmtw(L"%.0f %%", (v + 22) / 150.0 * (v + 22) / 150.0 * 100.0);
+    if(grp == "subpars" && n == "Pbandwidth")
+        return fmtw(L"%.0f %%", t * 100.0);
+    if(n == "Pbwscale")
+        return iv == 64 ? L"0 %, constant" : centredPercent(v);
+
+    //oscillators
+    if(n == "Prand") {
+        if(iv == 64)
+            return L"64, none";
+        if(iv < 64)
+            return fmtw(L"whole wave %.0f %%", (64 - v) * 100.0 / 64.0);
+        return fmtw(L"each harmonic %.0f %%",
+                    (v - 64) / 64.0 * (v - 64) / 64.0 * 100.0);
+    }
+    if(n == "magnitude") {
+        if(iv == 64)
+            return L"off";
+        return iv > 64 ? fmtw(L"%.0f %%", (v - 64) * 100.0 / 63.0)
+                       : fmtw(L"%.0f %%, inverted", (64 - v) * 100.0 / 64.0);
+    }
+    if(n == "phase")
+        return fmtw(L"%.0f degrees", (v - 64) * 180.0 / 64.0);
+
+    //resonance
+    if(n == "PmaxdB")
+        return std::to_wstring(iv) + L" dB";
+
+    //effects: their volume and the type's own settings
+    if(n == "Pvolume" && (grp == "sysefx" || grp == "insefx" ||
+                          grp == "partefx"))
+        return grp == "sysefx" ? pct() : L"wet " + pct();
+    if(n == "Plrcross")
+        return pct();
+    if(n == "Pfreq" && (grp == "Chorus" || grp == "Alienwah" ||
+                        grp == "DynamicFilter"))
+        return hz((std::pow(2.0, t * 10.0) - 1.0) * 0.03);
+    if(n == "lfo.Pfreq")
+        return hz((std::pow(2.0, t * 10.0) - 1.0) * 0.03);
+    if(n == "Pfreqrnd" || n == "lfo.Prandomness")
+        return pct();
+    if(n == "PStereo" || n == "lfo.Pstereo")
+        return fmtw(L"%.0f degrees", (v - 64) * 360.0 / 127.0);
+    if(grp == "Reverb") {
+        if(n == "Ptime")
+            return fmtw(L"%.2f s", std::pow(60.0, t) - 0.97);
+        if(n == "Pidelay") {
+            const double d = (50.0 * t) * (50.0 * t) - 1.0;
+            return d <= 0 ? L"none" : ms(d);
+        }
+        if(n == "Pidelayfb")
+            return fmtw(L"%.0f %%", v * 100.0 / 128.0);
+        if(n == "Plohidamp")
+            return iv <= 64 ? L"off" : fmtw(L"%.0f %%", (v - 64) * 100.0 / 63.0);
+        if(n == "Proomsize") {
+            const double r = iv == 0 ? 64 : v;
+            return fmtw(L"size times %.2f",
+                        r < 64 ? std::pow(10.0, (r - 64) / 64.0)
+                               : std::pow(100.0, (r - 64) / 64.0));
+        }
+        if(n == "Pbandwidth")
+            return fmtw(L"%.0f cents", t * t * 200.0);
+    }
+    if(grp == "Echo") {
+        if(n == "Pdelay")
+            return ms(t * 1500.0);
+        if(n == "Plrdelay") {
+            const double x = std::pow(2.0, std::fabs(v - 64) * 9.0 / 64.0) - 1.0;
+            return signedText(v < 64 ? -x : x, L"%.1f ms");
+        }
+        if(n == "Pfb")
+            return fmtw(L"%.0f %%", v * 100.0 / 128.0);
+        if(n == "Phidamp")
+            return pct();
+    }
+    if(grp == "Chorus") {
+        if(n == "Pdepth")
+            return ms(std::pow(8.0, 2.0 * t) - 1.0);
+        if(n == "Pdelay")
+            return ms(std::pow(10.0, 2.0 * t) - 1.0);
+        if(n == "Pfeedback")
+            return centredPercent(v);
+    }
+    if(grp == "Alienwah") {
+        if(n == "Pdepth")
+            return pct();
+        if(n == "Pfeedback")
+            return centredPercent(v);
+        if(n == "Pdelay")
+            return std::to_wstring(iv) + L" samples";
+        if(n == "Pphase")
+            return fmtw(L"%.0f degrees", (v - 64) * 180.0 / 64.0);
+    }
+    if(grp == "Phaser") {
+        if(n == "Pfb")
+            return centredPercent(v);
+        if(n == "Pdepth" || n == "Poffset" || n == "Pphase" || n == "Pwidth" ||
+           n == "Pdistortion")
+            return pct();
+    }
+    if(grp == "Distortion" || grp == "Sympathetic") {
+        if(n == "Plevel")
+            return fmtw(L"%.1f dB", 60.0 * t - 40.0);
+        if(n == "Poffset")
+            return centredPercent(v);
+        if(n == "Pdrive" && grp == "Sympathetic")
+            return fmtw(L"%.1f dB", 6.02 * (v - 65) / 128.0 - 6.02);
+        if(n == "Pdrive" || n == "Pfuncpar")
+            return pct();
+        if(n == "Pq")
+            return fmtw(L"%.1f %%", 87.3 + 0.1 * v);
+        if(n == "Punison_frequency_spread")
+            return fmtw(L"%.1f cents", (v / 63.5) * (v / 63.5) * 25.0);
+    }
+    if(grp == "DynamicFilter") {
+        if(n == "Pdepth")
+            return fmtw(L"%.2f octaves", 5.0 * t * t);
+        if(n == "Pampsns" || n == "Pampsmooth")
+            return pct();
+        if(n == "Pampsnsinv")
+            return iv == 0 ? L"off" : L"inverted";
+    }
+    if(grp == "filter" && grp2 == "EQ") {
+        if(n == "Pfreq")
+            return hz(600.0 * std::pow(30.0, (v - 64) / 64.0));
+        if(n == "Pgain")
+            return signedText(30.0 * (v - 64) / 64.0, L"%.1f dB");
+        if(n == "Pq")
+            return fmtw(L"Q %.2f", std::pow(30.0, (v - 64) / 64.0));
+    }
+    if(grp == "Reverse") {
+        if(n == "Pdelay")
+            return ms((v + 1) * 31.25);
+        if(n == "Pphase")
+            return pct();
+    }
+
+    //controllers
+    if(n == "portamento.time")
+        return ms(20.0 * std::pow(100.0, t));
+    if(n == "portamento.pitchthresh")
+        return std::to_wstring(iv) + L" semitones";
+    if(n == "portamento.updowntimestretch") {
+        if(iv == 64)
+            return L"64, up and down equal";
+        return iv > 64 ? fmtw(L"glides down %.0f %% shorter",
+                              (1.0 - std::pow(0.1, (v - 64) / 63.0)) * 100.0)
+                       : fmtw(L"glides up %.0f %% shorter",
+                              (1.0 - std::pow(0.1, (64 - v) / 64.0)) * 100.0);
+    }
+    if(n == "filtercutoff.depth")
+        return fmtw(L"up to %.2f octaves", v / 64.0 * 3.32);
+    if(n == "resonancecenter.depth")
+        return fmtw(L"up to %.2f octaves", v / 64.0 * 1.585);
+    if(n == "panning.depth" || n == "filterq.depth")
+        return fmtw(L"%.0f %%", v * 100.0 / 64.0);
+    if(endsWith(n, ".depth") || n == "portamento.propRate" ||
+       n == "portamento.propDepth")
+        return pct();
+
+    //parts, master, tuning
+    if(n == "Pvolume" && (grp == "part" || grp.empty()))
+        return signedText((v - 96) / 96.0 * 40.0, L"%.1f dB");
+    if(n == "volume" && grp.empty())
+        return signedText((v - 96) / 96.0 * 40.0, L"%.1f dB");
+    if(n == "Pveloffs")
+        return centredPercent(v);
+    if(n == "info.Ptype") {
+        static const wchar_t *types[] = {L"none", L"piano",
+            L"chromatic percussion", L"organ", L"guitar", L"bass",
+            L"solo strings", L"ensemble", L"brass", L"reed", L"pipe",
+            L"synth lead", L"synth pad", L"synth effects", L"ethnic",
+            L"percussive", L"sound effects"};
+        return iv >= 0 && iv < 17 ? types[iv] : std::to_wstring(iv);
+    }
+    if(n == "Pglobalfinedetune")
+        return signedText(v - 64, L"%.0f cents");
+    if(n == "Pscaleshift")
+        return signedText(v - 64, L"%.0f scale degrees");
+    if(n == "Pmapsize")
+        return std::to_wstring(iv) + L" keys";
+
+    //no unit: where the value sits between its ends
+    return pct();
+}
+
 std::wstring formatValue(const Param &p, double v)
 {
     if(!p.options.empty() || p.type == 'T' || p.type == 's')
@@ -552,7 +965,8 @@ std::wstring formatValue(const Param &p, double v)
     const std::wstring wname = widen(p.name);
     if(int127 && contains(p.label + L" " + wname, L"panning") &&
        !contains(wname, L"depth") && !contains(p.label, L"depth")) {
-        if(iv == 0 && contains(p.doc, L"random"))
+        //the engines' panning: 0 is random (ADnote, PADnote, SUBnote)
+        if(iv == 0 && (p.name == "PPanning" || contains(p.doc, L"random")))
             return L"random";
         if(iv == 64)
             return L"centre";
@@ -570,13 +984,16 @@ std::wstring formatValue(const Param &p, double v)
     if(int127 && (p.name == "Pminkey" || p.name == "Pmaxkey" ||
                   p.name == "Pfirstkey" || p.name == "Plastkey" ||
                   p.name == "Pmiddlenote" || p.name == "PAnote" ||
-                  p.name == "Pinvertupdowncenter"))
+                  p.name == "Pinvertupdowncenter" || p.name == "Pbasenote"))
         return noteName(iv);
     //Key shift stored as 64 + semitones
     if(int127 && p.name == "Pkeyshift") {
         const int d = iv - 64;
         return (d > 0 ? L"+" : L"") + std::to_wstring(d) + L" semitones";
     }
+    //Every other 0 to 127 setting without a unit
+    if(int127 && p.unit.empty())
+        return formatZyn(p, v, iv);
     return std::wstring();
 }
 
